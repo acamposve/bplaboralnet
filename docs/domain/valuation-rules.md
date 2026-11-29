@@ -87,3 +87,13 @@ No existen entidades, tablas, fórmulas ni pruebas de estos módulos en la soluc
   familias.
 - Puntaje y grado se duplican en la tabla `cargos` (`class.crud.php:328-339`): deuda de
   desnormalización que **no** se replica.
+
+## 8. Límites conocidos de esta entrega
+
+Riesgos aceptados del andamiaje actual. No son reglas de negocio y no se corrigen sin decisión
+explícita del dueño del producto.
+
+| # | Límite | Qué implica hoy | Qué lo cierra |
+| --- | --- | --- | --- |
+| C1 | **La API no tiene autenticación.** `BPlaboral.Api` expone `/api/valuations`, `/api/salary-bands`, `/api/percentiles/segments` y `/api/imports/preview` sin middleware de autenticación ni autorización: no hay `UseAuthentication`/`UseAuthorization` y ningún endpoint está protegido. | Cualquiera que alcance el puerto puede calcular valoraciones, bandas salariales y `sueldomin` a partir de los datos cargados. **No debe exponerse fuera de localhost ni publicarse en un entorno compartido**, y no se despliega detrás de un proxy público mientras esto siga así. Es un andamiaje para validar el dominio, no un servicio. | Un esquema de identidad decidido (token del emisor que corresponda, scopes por empresa) y el middleware que lo exige en cada endpoint; hasta entonces la única defensa es no publicarla. |
+| C2 | **El parseo de importes es ambiguo** con un único punto y tres dígitos a la derecha: `"1.234"` se interpreta como el decimal **1,234** (mil doscientos treinta y cuatro milésimas), no como mil doscientos treinta y cuatro. En `BPlaboral.Application.ImportPayrollUseCase.TryParseAmount` solo se normaliza la coma cuando el texto **no** contiene punto, y el parseo se hace con `CultureInfo.InvariantCulture` y `AllowDecimalPoint`: el punto siempre es separador decimal y los separadores de miles nunca se aceptan (`"1.234,56"` se rechaza por completo). | Un origen que exporte miles con punto (formato es-VE/co) subestima el importe en un factor de 1000 sin producir ningún error: `1.234` entra como `1.234`. El informe de vista previa (`ConsoleReportWriter`, `ImportPayrollUseCase.DescribeDecision`) muestra la **decisión** por fila, no el **importe parseado**, así que el error no se ve antes de aplicar los cambios: se descubre en los datos ya escritos. | Una decisión de formato del dueño del producto (formato de entrada declarado por columna o por archivo, o rechazo de importes ambiguos) y, en paralelo, mostrar el importe normalizado en la vista previa para que la simulación sirva como control. Ambas cosas se implementan juntas: normalizar sin decidir el formato solo cambia el error de sitio. |
