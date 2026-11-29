@@ -1,21 +1,21 @@
-﻿# Flujo de ramas y Pull Requests
+# Flujo de ramas y Pull Requests
 
 ## Regla vigente en `main`
 
 | Regla | Estado |
 | --- | --- |
-| Pull Request obligatorio antes del merge | SÃ­ |
+| Pull Request obligatorio antes del merge | Sí |
 | Force push a `main` | Bloqueado (`non_fast_forward`) |
 | Borrado de `main` | Bloqueado (`deletion`) |
-| Ãšnico actor con bypass | `acamposve` (id 15880483), `bypass_mode: always` |
+| Único actor con bypass | `acamposve` (id 15880483), `bypass_mode: always` |
 | Bypass para OrganizationAdmin / Team / Integration / DeployKey | No concedido |
-| Aprobaciones requeridas | 0 (ver justificaciÃ³n) |
+| Aprobaciones requeridas | 0 (ver justificación) |
 
-### Por quÃ© 0 aprobaciones
+### Por qué 0 aprobaciones
 
-GitHub **no permite aprobar el propio Pull Request**. Con un Ãºnico mantenedor humano, exigir 1
-aprobaciÃ³n dejarÃ­a el repositorio sin capacidad de mergear: todo PR quedarÃ­a bloqueado de forma
-permanente, y el Ãºnico camino serÃ­a usar el bypass para desactivar la propia regla, lo que es peor
+GitHub **no permite aprobar el propio Pull Request**. Con un único mantenedor humano, exigir 1
+aprobación dejaría el repositorio sin capacidad de mergear: todo PR quedaría bloqueado de forma
+permanente, y el único camino sería usar el bypass para desactivar la propia regla, lo que es peor
 que no tenerla.
 
 El PR sigue siendo **obligatorio**: no se puede escribir en `main` sin pasar por un Pull Request, y
@@ -24,11 +24,11 @@ el ruleset impide el borrado y el force push.
 ### Los checks de CI NO son obligatorios (estado real)
 
 El ruleset **no declara `required_status_checks`**. Consecuencia concreta y comprobable: `main`
-acepta un merge con el CI en rojo. La puerta de calidad de este repositorio es **la revisiÃ³n del
+acepta un merge con el CI en rojo. La puerta de calidad de este repositorio es **la revisión del
 diff en el PR**, no el resultado del pipeline; el pipeline informa, no bloquea.
 
-No se declaran obligatorios todavÃ­a para no bloquear el arranque (un required check que nunca
-reporta deja el PR en *"Expected â€” waiting for status to be reported"* para siempre). Cuando se
+No se declaran obligatorios todavía para no bloquear el arranque (un required check que nunca
+reporta deja el PR en *"Expected — waiting for status to be reported"* para siempre). Cuando se
 decida exigirlos, el cambio es este y se revisa como cualquier otro (afecta a
 `apply-main-governance.ps1`):
 
@@ -50,7 +50,7 @@ $rulesRequiredChecks = [ordered]@{
 Si el job se renombra, el check obligatorio deja de reportar y bloquea todos los PR: los dos
 nombres (`name:` del workflow y `context`) van juntos.
 
-Cuando exista un segundo revisor con acceso de escritura, cambiar ademÃ¡s a:
+Cuando exista un segundo revisor con acceso de escritura, cambiar además a:
 
 ```powershell
 # ver apply-main-governance.ps1: required_approving_review_count
@@ -85,20 +85,20 @@ gh pr view --web
 gh pr merge --squash --delete-branch
 ```
 
-## ConvenciÃ³n de nombres de rama
+## Convención de nombres de rama
 
 | Prefijo | Uso |
 | --- | --- |
 | `feat/` | funcionalidad nueva |
-| `fix/` | correcciÃ³n de defecto |
+| `fix/` | corrección de defecto |
 | `chore/` | andamiaje, dependencias, tooling |
-| `docs/` | documentaciÃ³n |
+| `docs/` | documentación |
 | `db/` | migraciones y cambios de base de datos |
-| `ci/` | pipelines y automatizaciÃ³n |
+| `ci/` | pipelines y automatización |
 
-## Bootstrap de un repositorio nuevo (excepciÃ³n documentada)
+## Bootstrap de un repositorio nuevo (excepción documentada)
 
-Un repositorio vacÃ­o no tiene rama `main`, y la API de GitHub devuelve `404 Branch not found` al
+Un repositorio vacío no tiene rama `main`, y la API de GitHub devuelve `404 Branch not found` al
 intentar protegerla. Por tanto el **primer** commit de cada repositorio se publica directamente en
 `main`, y **solo ese**, antes de aplicar el ruleset:
 
