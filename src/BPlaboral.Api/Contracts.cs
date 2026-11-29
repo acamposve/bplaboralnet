@@ -45,7 +45,7 @@ public sealed record AnnualPackageSegmentsResponse(
     decimal Threshold75,
     IReadOnlyList<AnnualPackageSegmentResponse> Segments);
 
-/// <summary>Fila de nómina enviada a la previsualización de importación.</summary>
+/// <summary>Fila de nómina enviada a la importación.</summary>
 public sealed record ImportRowRequest(
     string CompanyId,
     string EmployeeDocument,
@@ -57,17 +57,53 @@ public sealed record ImportRowRequest(
     string AnnualPackage,
     string Period);
 
-/// <summary>Solicitud de previsualización de importación (siempre en modo simulación).</summary>
-public sealed record ImportPreviewRequest(List<ImportRowRequest>? Rows);
+/// <summary>
+/// Solicitud de importación (previsualización o aplicación).
+/// </summary>
+/// <remarks>
+/// El cliente <b>nombra</b> el inquilino y la organización, pero no define el ámbito: el servidor
+/// resuelve el ámbito en su propio registro, con su propia lista de empresas permitidas, y comprueba
+/// la autorización del llamador. Un identificador desconocido se trata como denegado.
+/// </remarks>
+/// <param name="TenantId">Inquilino solicitado. El servidor decide si existe y si el llamador puede usarlo.</param>
+/// <param name="OrganizationId">Organización solicitada dentro del inquilino.</param>
+/// <param name="Currency">Moneda del lote, código ISO 4217 en mayúsculas (obligatoria).</param>
+/// <param name="Rows">Filas del lote.</param>
+/// <param name="ConfirmOverwrite">Solo para aplicar: autoriza sobrescribir registros con datos distintos.</param>
+public sealed record ImportRequest(
+    string? TenantId,
+    string? OrganizationId,
+    string? Currency,
+    List<ImportRowRequest>? Rows,
+    bool? ConfirmOverwrite);
 
-/// <summary>Resumen de la previsualización.</summary>
-public sealed record ImportPreviewResponse(
+/// <summary>Frecuencia de un código de error del lote.</summary>
+public sealed record ImportErrorCountResponse(string Code, int Count);
+
+/// <summary>Reconciliación del lote: conteos, sumas y checksum determinista.</summary>
+public sealed record ImportReconciliationResponse(
+    string Currency,
+    int Accepted,
+    int Blocked,
+    int Rejected,
+    decimal TotalMonthlyIncome,
+    decimal TotalAnnualPackage,
+    string Checksum);
+
+/// <summary>Resultado de la importación, listo para comparar dos ejecuciones por su checksum.</summary>
+public sealed record ImportResponse(
+    string CallerId,
+    string TenantId,
+    string OrganizationId,
     string Stage,
     bool DryRun,
+    bool Applied,
     int TotalRows,
     int Created,
     int Updated,
     int Unchanged,
     int Blocked,
     int Rejected,
+    ImportReconciliationResponse? Reconciliation,
+    IReadOnlyList<ImportErrorCountResponse> Errors,
     IReadOnlyList<string> Issues);

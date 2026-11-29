@@ -3,7 +3,13 @@ using BPlaboral.Application;
 using BPlaboral.Domain;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddSingleton<PreviewRepositoryHolder>();
+
+// Sustitutos provisionales hasta que exista el Enterprise Core: almacén en memoria y autorizador local.
+builder.Services.AddSingleton<ImportRepositoryHolder>();
+
+var importScopes = ImportHostConfiguration.CreateScopeRegistry();
+builder.Services.AddSingleton(importScopes);
+builder.Services.AddSingleton(ImportHostConfiguration.CreateAuthorizer(importScopes));
 
 var app = builder.Build();
 
@@ -124,41 +130,9 @@ app.MapPost("/api/annual-packages/relative-segments", (AnnualPackageSegmentsRequ
     }
 });
 
-app.MapPost("/api/imports/preview", async (ImportPreviewRequest request, PreviewRepositoryHolder holder) =>
-{
-    if (request.Rows is null || request.Rows.Count == 0)
-    {
-        return Problem("Se requiere al menos una fila en rows.");
-    }
-
-    var rows = request.Rows
-        .Select((row, index) => new PayrollImportRow(
-            index + 2,
-            row.CompanyId,
-            row.EmployeeDocument,
-            row.EmployeeName,
-            row.DepartmentName,
-            row.JobName,
-            row.Grade,
-            row.MonthlyIncome,
-            row.AnnualPackage,
-            row.Period))
-        .ToList();
-
-    var useCase = new ImportPayrollUseCase(new StaticPayrollRecordSource(rows), holder.Repository);
-    var report = await useCase.ExecuteAsync("api-preview", new ImportOptions { DryRun = true });
-
-    return Results.Ok(new ImportPreviewResponse(
-        report.Stage.ToString(),
-        report.DryRun,
-        report.TotalRows,
-        report.Created,
-        report.Updated,
-        report.Unchanged,
-        report.Blocked,
-        report.Rejected,
-        [.. report.Issues.Select(issue => $"línea {issue.LineNumber} [{issue.Stage}] {issue.Code}: {issue.Message}")]));
-});
+// Importación de históricos: previsualización y aplicación con ámbito, moneda y autorización resueltos
+// en el servidor. Ver ImportEndpoints.cs.
+app.MapImportEndpoints();
 
 await app.RunAsync();
 
