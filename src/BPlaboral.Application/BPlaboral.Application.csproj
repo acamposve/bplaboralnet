@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>BPlaboral.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BPlaboral.Domain\BPlaboral.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

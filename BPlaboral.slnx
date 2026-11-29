@@ -1,0 +1,14 @@
+<Solution>
+
+  <Folder Name="/src/">
+    <Project Path="src/BPlaboral.Domain/BPlaboral.Domain.csproj" />
+    <Project Path="src/BPlaboral.Application/BPlaboral.Application.csproj" />
+    <Project Path="src/BPlaboral.Importer/BPlaboral.Importer.csproj" />
+    <Project Path="src/BPlaboral.Api/BPlaboral.Api.csproj" />
+  </Folder>
+
+  <Folder Name="/tests/">
+    <Project Path="tests/BPlaboral.Domain.Tests/BPlaboral.Domain.Tests.csproj" />
+  </Folder>
+
+</Solution>

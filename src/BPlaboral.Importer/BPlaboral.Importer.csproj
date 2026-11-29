@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>BPlaboral.Importer</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BPlaboral.Application\BPlaboral.Application.csproj" />
+    <ProjectReference Include="..\BPlaboral.Domain\BPlaboral.Domain.csproj" />
+  </ItemGroup>
+
+</Project>
