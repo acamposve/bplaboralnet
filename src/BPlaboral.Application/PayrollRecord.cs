@@ -31,6 +31,20 @@ public sealed record PayrollRecord
             throw new ArgumentOutOfRangeException(nameof(annualPackage), annualPackage, "El paquete anual no puede ser negativo.");
         }
 
+        if (decimal.Round(monthlyIncome, 2) != monthlyIncome)
+        {
+            throw new ArgumentException(
+                $"El ingreso mensual {monthlyIncome} tiene más de 2 decimales; se rechaza en lugar de redondearlo.",
+                nameof(monthlyIncome));
+        }
+
+        if (decimal.Round(annualPackage, 2) != annualPackage)
+        {
+            throw new ArgumentException(
+                $"El paquete anual {annualPackage} tiene más de 2 decimales; se rechaza en lugar de redondearlo.",
+                nameof(annualPackage));
+        }
+
         Key = key;
         EmployeeName = employeeName ?? string.Empty;
         DepartmentName = departmentName ?? string.Empty;

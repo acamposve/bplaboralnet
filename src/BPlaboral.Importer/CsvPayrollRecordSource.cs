@@ -102,8 +102,9 @@ public sealed class CsvPayrollRecordSource : IPayrollRecordSource
     {
         if (fieldIndex >= record.Fields.Count)
         {
-            throw new ImportSourceException(
-                $"La línea {record.LineNumber} de '{source}' no tiene el campo '{columnName}'.");
+            // La ausencia se representa como vacío para que el caso de uso genere una issue
+            // asociada a la línea. Así una fila corta no aborta ni oculta el resto del lote.
+            return string.Empty;
         }
 
         return record.Fields[fieldIndex];

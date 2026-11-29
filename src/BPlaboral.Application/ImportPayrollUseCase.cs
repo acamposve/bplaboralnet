@@ -1,14 +1,25 @@
+using BPlaboral.Application.Authorization;
+using BPlaboral.Application.Parsing;
 using BPlaboral.Application.Ports;
+using BPlaboral.Application.Reconciliation;
+using BPlaboral.Application.Tenancy;
 
 namespace BPlaboral.Application;
 
 /// <summary>
 /// Caso de uso de importación de datos históricos de nómina con etapas explícitas:
-/// leer → mapear → validar → previsualizar → aplicar.
+/// autorizar → leer → mapear → validar → previsualizar → aplicar.
 /// </summary>
 /// <remarks>
-/// <para><b>Paquete anual:</b> se importa literalmente. Este caso de uso no lo recalcula ni lo deriva del
-/// ingreso mensual; solo lo compara con el valor existente para decidir si hace falta autorización
+/// <para><b>Autorización fail-closed:</b> <see cref="ExecuteAsync"/> exige un
+/// <see cref="ImportAuthorization"/>, un tipo que solo puede emitir un
+/// <see cref="IImportAuthorizer"/> (constructor <c>internal</c>). No hay sobrecarga sin autorización.
+/// El ámbito se toma de la autorización, nunca de un parámetro, para que no se pueda autorizar un
+/// ámbito y ejecutar sobre otro. Una capacidad insuficiente devuelve un informe con
+/// <see cref="ImportReport.Authorized"/> en <c>false</c> y etapa <see cref="ImportStage.Authorization"/>,
+/// sin haber leído el origen ni tocado el repositorio.</para>
+/// <para><b>Paquete anual:</b> se importa literalmente. Este caso de uso no lo recalcula ni lo deriva
+/// del ingreso mensual; solo lo compara con el valor existente para decidir si hace falta autorización
 /// de sobrescritura.</para>
 /// <para><b>Idempotencia:</b> por clave natural (<see cref="PayrollNaturalKey"/>). Repetir la importación
 /// de los mismos datos produce únicamente decisiones <see cref="ImportDecision.Unchanged"/>.</para>
@@ -29,29 +40,40 @@ public sealed class ImportPayrollUseCase
 
     public async Task<ImportReport> ExecuteAsync(
         string sourceName,
-        ImportOptions? options = null,
+        ImportAuthorization authorization,
+        ImportOptions options,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceName);
+        ArgumentNullException.ThrowIfNull(authorization);
+        ArgumentNullException.ThrowIfNull(options);
 
-        var effectiveOptions = options ?? new ImportOptions();
+        var requiredCapability = options.DryRun ? ImportCapability.Preview : ImportCapability.Apply;
+
+        // Se comprueba antes de leer: una denegación no debe consumir el origen ni tocar el almacén.
+        if (!authorization.Allows(requiredCapability))
+        {
+            return DeniedReport(sourceName, authorization, options, requiredCapability);
+        }
+
+        var scope = authorization.Scope;
 
         var rows = await _source.ReadAsync(sourceName, cancellationToken).ConfigureAwait(false);
 
-        var mapped = Map(rows);
+        var mapped = Map(rows, scope);
         var validated = Validate(mapped);
-        var preview = await PreviewAsync(validated, effectiveOptions, cancellationToken).ConfigureAwait(false);
+        var preview = await PreviewAsync(scope, validated, options, cancellationToken).ConfigureAwait(false);
 
-        if (effectiveOptions.DryRun)
+        if (options.DryRun)
         {
-            return BuildReport(sourceName, preview, ImportStage.Preview, effectiveOptions, applied: false);
+            return BuildReport(sourceName, authorization, options, preview, ImportStage.Preview, applied: false);
         }
 
-        var applied = await ApplyAsync(preview, cancellationToken).ConfigureAwait(false);
-        return BuildReport(sourceName, applied, ImportStage.Completed, effectiveOptions, applied: true);
+        var applied = await ApplyAsync(scope, preview, cancellationToken).ConfigureAwait(false);
+        return BuildReport(sourceName, authorization, options, applied, ImportStage.Completed, applied: true);
     }
 
-    private static MappedBatch Map(IReadOnlyList<PayrollImportRow> rows)
+    private static MappedBatch Map(IReadOnlyList<PayrollImportRow> rows, ImportScope scope)
     {
         var candidates = new List<MappedCandidate>(rows.Count);
         var issues = new List<ImportRowIssue>();
@@ -68,6 +90,16 @@ public sealed class ImportPayrollUseCase
             {
                 rowIssues.Add(new ImportRowIssue(row.LineNumber, ImportStage.Map, "COMPANY_REQUIRED", "Falta el identificador de empresa."));
             }
+            else if (!scope.AllowsCompany(companyId))
+            {
+                // Aislamiento de ámbito: la fila se rechaza aquí, antes de cualquier lectura o escritura,
+                // y nunca se persiste. El mensaje identifica la fila y el ámbito, no datos de otra empresa.
+                rowIssues.Add(new ImportRowIssue(
+                    row.LineNumber,
+                    ImportStage.Map,
+                    "COMPANY_OUT_OF_SCOPE",
+                    $"La empresa '{companyId}' no pertenece al ámbito {scope.TenantId}/{scope.OrganizationId} de la importación."));
+            }
 
             if (document.Length == 0)
             {
@@ -79,32 +111,22 @@ public sealed class ImportPayrollUseCase
                 rowIssues.Add(new ImportRowIssue(row.LineNumber, ImportStage.Map, "PERIOD_REQUIRED", "Falta el periodo (clave natural)."));
             }
 
-            if (!TryParseAmount(row.MonthlyIncome, out var monthlyIncome))
+            if (!StrictAmountParser.TryParse(row.MonthlyIncome, out var monthlyIncome, out var monthlyError))
             {
-                rowIssues.Add(new ImportRowIssue(row.LineNumber, ImportStage.Map, "MONTHLY_INCOME_INVALID", $"Ingreso mensual no numérico: '{row.MonthlyIncome}'."));
-            }
-
-            if (!TryParseAmount(row.AnnualPackage, out var annualPackage))
-            {
-                rowIssues.Add(new ImportRowIssue(row.LineNumber, ImportStage.Map, "ANNUAL_PACKAGE_INVALID", $"Paquete anual no numérico: '{row.AnnualPackage}'."));
-            }
-
-            if (rowIssues.Count > 0)
-            {
-                issues.AddRange(rowIssues);
-                candidates.Add(new MappedCandidate(
+                rowIssues.Add(new ImportRowIssue(
                     row.LineNumber,
-                    companyId,
-                    document,
-                    row.EmployeeName,
-                    row.DepartmentName,
-                    row.JobName,
-                    row.Grade,
-                    monthlyIncome,
-                    annualPackage,
-                    period,
-                    HasErrors: true));
-                continue;
+                    ImportStage.Map,
+                    StrictAmountParser.InvalidFormatCode,
+                    $"Ingreso mensual: {monthlyError}"));
+            }
+
+            if (!StrictAmountParser.TryParse(row.AnnualPackage, out var annualPackage, out var annualError))
+            {
+                rowIssues.Add(new ImportRowIssue(
+                    row.LineNumber,
+                    ImportStage.Map,
+                    StrictAmountParser.InvalidFormatCode,
+                    $"Paquete anual: {annualError}"));
             }
 
             candidates.Add(new MappedCandidate(
@@ -118,7 +140,9 @@ public sealed class ImportPayrollUseCase
                 monthlyIncome,
                 annualPackage,
                 period,
-                HasErrors: false));
+                HasErrors: rowIssues.Count > 0));
+
+            issues.AddRange(rowIssues);
         }
 
         return new MappedBatch(candidates, issues);
@@ -139,6 +163,8 @@ public sealed class ImportPayrollUseCase
 
             var rowIssues = new List<ImportRowIssue>();
 
+            // Segunda barrera: el parser estricto ya descarta signos, pero los importes negativos siguen
+            // siendo inválidos por regla de negocio y se comprueban aquí antes de construir el registro.
             if (candidate.MonthlyIncome < 0m)
             {
                 rowIssues.Add(new ImportRowIssue(candidate.LineNumber, ImportStage.Validate, "MONTHLY_INCOME_NEGATIVE", "El ingreso mensual no puede ser negativo."));
@@ -169,10 +195,33 @@ public sealed class ImportPayrollUseCase
             candidates.Add(new ImportCandidate(candidate.LineNumber, record, key));
         }
 
+        var keyCounts = candidates
+            .Where(candidate => candidate.Key is not null)
+            .GroupBy(candidate => candidate.Key!, PayrollNaturalKeyComparer.Instance)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Count(),
+                PayrollNaturalKeyComparer.Instance);
+
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var candidate = candidates[i];
+            if (candidate.Key is not null && keyCounts[candidate.Key] > 1)
+            {
+                issues.Add(new ImportRowIssue(
+                    candidate.LineNumber,
+                    ImportStage.Validate,
+                    "DUPLICATE_NATURAL_KEY",
+                    $"La clave natural '{candidate.Key}' aparece más de una vez en el lote; ninguna ocurrencia se importa."));
+                candidates[i] = new ImportCandidate(candidate.LineNumber, null, null);
+            }
+        }
+
         return new ValidatedBatch(candidates, issues);
     }
 
     private async Task<PreviewBatch> PreviewAsync(
+        ImportScope scope,
         ValidatedBatch validated,
         ImportOptions options,
         CancellationToken cancellationToken)
@@ -189,7 +238,7 @@ public sealed class ImportPayrollUseCase
                 continue;
             }
 
-            var existing = await _repository.FindAsync(candidate.Key, cancellationToken).ConfigureAwait(false);
+            var existing = await _repository.FindAsync(scope, candidate.Key, cancellationToken).ConfigureAwait(false);
 
             if (existing is null)
             {
@@ -213,7 +262,10 @@ public sealed class ImportPayrollUseCase
         return new PreviewBatch(outcomes, validated.Issues);
     }
 
-    private async Task<PreviewBatch> ApplyAsync(PreviewBatch preview, CancellationToken cancellationToken)
+    private async Task<PreviewBatch> ApplyAsync(
+        ImportScope scope,
+        PreviewBatch preview,
+        CancellationToken cancellationToken)
     {
         var outcomes = new List<ImportCandidateOutcome>(preview.Outcomes.Count);
 
@@ -227,7 +279,7 @@ public sealed class ImportPayrollUseCase
                 continue;
             }
 
-            await _repository.SaveAsync(outcome.Record, cancellationToken).ConfigureAwait(false);
+            await _repository.SaveAsync(scope, outcome.Record, cancellationToken).ConfigureAwait(false);
             outcomes.Add(outcome);
         }
 
@@ -236,9 +288,10 @@ public sealed class ImportPayrollUseCase
 
     private static ImportReport BuildReport(
         string sourceName,
+        ImportAuthorization authorization,
+        ImportOptions options,
         PreviewBatch batch,
         ImportStage stage,
-        ImportOptions options,
         bool applied)
     {
         var rows = new List<ImportRowOutcome>(batch.Outcomes.Count);
@@ -247,6 +300,15 @@ public sealed class ImportPayrollUseCase
         {
             rows.Add(new ImportRowOutcome(outcome.LineNumber, outcome.Decision, DescribeDecision(outcome)));
         }
+
+        var blocked = rows.Count(row => row.Decision == ImportDecision.BlockedOverwriteNeedsConfirmation);
+        var rejected = rows.Count(row => row.Decision == ImportDecision.Rejected);
+
+        // Aceptadas: las que quedan en el destino con estos valores (crear, actualizar o sin cambios).
+        var accepted = batch.Outcomes
+            .Where(outcome => outcome.Record is not null && outcome.Decision is ImportDecision.Create or ImportDecision.Update or ImportDecision.Unchanged)
+            .Select(outcome => outcome.Record!)
+            .ToList();
 
         return new ImportReport(
             sourceName,
@@ -257,11 +319,58 @@ public sealed class ImportPayrollUseCase
             Created: rows.Count(row => row.Decision == ImportDecision.Create),
             Updated: rows.Count(row => row.Decision == ImportDecision.Update),
             Unchanged: rows.Count(row => row.Decision == ImportDecision.Unchanged),
-            Blocked: rows.Count(row => row.Decision == ImportDecision.BlockedOverwriteNeedsConfirmation),
-            Rejected: rows.Count(row => row.Decision == ImportDecision.Rejected),
+            Blocked: blocked,
+            Rejected: rejected,
             Issues: batch.Issues,
-            Rows: rows);
+            Rows: rows)
+        {
+            Scope = authorization.Scope,
+            Reconciliation = ImportReconciliation.Create(
+                authorization.Scope,
+                options.Currency,
+                accepted,
+                blocked,
+                rejected),
+            ErrorSummary = SummarizeIssues(batch.Issues),
+            Authorized = true,
+            CallerId = authorization.CallerId
+        };
     }
+
+    private static ImportReport DeniedReport(
+        string sourceName,
+        ImportAuthorization authorization,
+        ImportOptions options,
+        ImportCapability requiredCapability) =>
+        new(
+            sourceName,
+            ImportStage.Authorization,
+            options.DryRun,
+            Applied: false,
+            TotalRows: 0,
+            Created: 0,
+            Updated: 0,
+            Unchanged: 0,
+            Blocked: 0,
+            Rejected: 0,
+            Issues: [],
+            Rows: [])
+        {
+            Scope = authorization.Scope,
+            Reconciliation = null,
+            ErrorSummary = [],
+            Authorized = false,
+            CallerId = authorization.CallerId,
+            DenialReason = $"La autorización emitida no cubre la capacidad {requiredCapability} en el ámbito " +
+                $"{authorization.Scope.TenantId}/{authorization.Scope.OrganizationId}. No se leyó el origen ni se escribió nada."
+        };
+
+    private static IReadOnlyList<ImportIssueSummary> SummarizeIssues(IReadOnlyList<ImportRowIssue> issues) =>
+        [.. issues
+            .GroupBy(issue => issue.Code, StringComparer.Ordinal)
+            .Select(group => new ImportIssueSummary(group.Key, group.Count()))
+            .OrderByDescending(summary => summary.Count)
+            .ThenBy(summary => summary.Code, StringComparer.Ordinal)];
 
     private static string DescribeDecision(ImportCandidateOutcome outcome) => outcome.Decision switch
     {
@@ -272,32 +381,6 @@ public sealed class ImportPayrollUseCase
         ImportDecision.Rejected => "Fila rechazada por errores de mapeo o validación.",
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome.Decision, "Decisión desconocida.")
     };
-
-    /// <summary>
-    /// Conversión tolerante de importes: admite separador decimal punto o coma y no acepta separadores de miles.
-    /// </summary>
-    private static bool TryParseAmount(string? raw, out decimal value)
-    {
-        value = 0m;
-
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return false;
-        }
-
-        var normalized = raw.Trim();
-
-        if (normalized.Contains(',') && !normalized.Contains('.'))
-        {
-            normalized = normalized.Replace(',', '.');
-        }
-
-        return decimal.TryParse(
-            normalized,
-            System.Globalization.NumberStyles.AllowLeadingSign | System.Globalization.NumberStyles.AllowDecimalPoint,
-            System.Globalization.CultureInfo.InvariantCulture,
-            out value);
-    }
 
     private sealed record MappedCandidate(
         int LineNumber,
@@ -331,4 +414,23 @@ public sealed class ImportPayrollUseCase
     private sealed record PreviewBatch(
         IReadOnlyList<ImportCandidateOutcome> Outcomes,
         IReadOnlyList<ImportRowIssue> Issues);
+
+    private sealed class PayrollNaturalKeyComparer : IEqualityComparer<PayrollNaturalKey>
+    {
+        public static PayrollNaturalKeyComparer Instance { get; } = new();
+
+        public bool Equals(PayrollNaturalKey? x, PayrollNaturalKey? y) =>
+            ReferenceEquals(x, y)
+            || (x is not null
+                && y is not null
+                && string.Equals(x.CompanyId, y.CompanyId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(x.EmployeeDocument, y.EmployeeDocument, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(x.Period, y.Period, StringComparison.OrdinalIgnoreCase));
+
+        public int GetHashCode(PayrollNaturalKey obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.CompanyId),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.EmployeeDocument),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Period));
+    }
 }
