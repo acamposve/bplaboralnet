@@ -35,19 +35,43 @@ public sealed class JobValuation
     /// </summary>
     public bool CreditByLaborExperience { get; }
 
+    /// <summary>
+    /// Valor que se persiste en la columna <c>acreditacion</c> del original: 1 cuando hay
+    /// acreditación por experiencia laboral, 0 en caso contrario.
+    /// </summary>
+    /// <remarks>
+    /// Regla de negocio confirmada: el 999 indica <b>exclusivamente</b> acreditación por experiencia
+    /// laboral, se registra como <c>acreditacion = 1</c>, <b>nunca</b> se suma al puntaje y <b>no</b>
+    /// modifica el grado ni la banda salarial. Por eso el efecto sobre el puntaje es nulo y el grado
+    /// se resuelve con <see cref="TotalScore"/> sin consultar esta marca.
+    /// </remarks>
+    public int Acreditacion => CreditByLaborExperience ? 1 : 0;
+
     /// <summary>Suma aritmética de los puntajes de todos los factores de la familia.</summary>
     public int TotalScore { get; }
 
     public int DetailedMinimumScore => Scheme.DetailedMinimumScore;
 
     /// <summary>
-    /// Indica si el total alcanza el mínimo del formato detallado.
-    /// El original no bloquea totales inferiores: los muestra sin grado y los reserva para
-    /// pasantes, aprendices o trainee (valoracion-adm.php:149, validargrado en valoracion-adm.js:858).
+    /// Indica si el total alcanza el mínimo obligatorio del formato detallado.
+    /// Regla de negocio confirmada: 230 administrativo y 290 planta/taller son umbrales obligatorios
+    /// que bloquean el guardado; por debajo del mínimo el cargo queda sin grado.
     /// </summary>
-    public bool MeetsDetailedMinimumScore => TotalScore >= Scheme.DetailedMinimumScore;
+    public bool MeetsDetailedMinimumScore => DetailedMinimumPolicy.IsMet(Family, TotalScore);
 
     public IReadOnlyDictionary<ValuationFactor, int> FactorScores => _scores;
+
+    /// <summary>
+    /// Resuelve el grado aplicando el umbral mínimo obligatorio: devuelve <c>null</c> cuando el total
+    /// está por debajo del mínimo, aunque la escala cubra ese puntaje.
+    /// </summary>
+    public string? AssignGrade(GradeScale scale) => DetailedMinimumPolicy.AssignGrade(Family, TotalScore, scale);
+
+    /// <summary>
+    /// Puerta de guardado: exige que el puntaje alcance el mínimo obligatorio de la familia.
+    /// </summary>
+    /// <exception cref="MinimumScoreNotMetException">El total está por debajo del mínimo.</exception>
+    public void EnsureSavable() => DetailedMinimumPolicy.EnsureMet(Family, TotalScore);
 
     /// <summary>
     /// Crea una valoración validando familia, cantidad de factores, pertenencia y rango.

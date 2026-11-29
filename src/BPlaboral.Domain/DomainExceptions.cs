@@ -112,11 +112,42 @@ public sealed class InvalidSalaryBandException : BPlaboralDomainException
 }
 
 /// <summary>
-/// Se lanza cuando se pide una distribución de percentiles con datos inutilizables.
+/// Se lanza cuando no se alcanza el puntaje mínimo obligatorio de la familia y por tanto no se
+/// puede guardar el cargo.
 /// </summary>
-public sealed class InvalidPercentileInputException : BPlaboralDomainException
+/// <remarks>
+/// Regla de negocio confirmada: 230 es el mínimo administrativo y 290 el de planta/taller.
+/// Son umbrales obligatorios y bloquean el guardado; por debajo del mínimo el cargo queda sin grado.
+/// </remarks>
+public sealed class MinimumScoreNotMetException : BPlaboralDomainException
 {
-    public InvalidPercentileInputException(string message)
+    public MinimumScoreNotMetException(JobFamily family, int minimum, int actual)
+        : base(
+            $"El puntaje {actual} no alcanza el mínimo obligatorio de {minimum} para la familia {family}. " +
+            "El cargo no puede guardarse y queda sin grado asignado.")
+    {
+        Family = family;
+        Minimum = minimum;
+        Actual = actual;
+    }
+
+    public JobFamily Family { get; }
+
+    public int Minimum { get; }
+
+    public int Actual { get; }
+}
+
+/// <summary>
+/// Se lanza cuando se pide una distribución de paquetes anuales con datos inutilizables.
+/// </summary>
+/// <remarks>
+/// El nombre evita deliberadamente la palabra "percentil": la clasificación del original es una
+/// segmentación relativa al máximo observado, no un cálculo de cuantiles estadísticos.
+/// </remarks>
+public sealed class InvalidAnnualPackageDistributionException : BPlaboralDomainException
+{
+    public InvalidAnnualPackageDistributionException(string message)
         : base(message)
     {
     }

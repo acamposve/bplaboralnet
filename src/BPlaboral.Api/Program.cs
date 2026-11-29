@@ -22,7 +22,9 @@ app.MapPost("/api/valuations", (ValuationRequest request) =>
                 valuation.Family,
                 request.Scale.Select(range => new GradeRange(range.Grade, range.Minimum, range.Maximum)));
 
-            grade = scale.AssignGrade(valuation.TotalScore);
+            // Aplica el umbral mínimo obligatorio: por debajo del mínimo no hay grado, aunque la
+            // escala cubra el puntaje. La acreditación por experiencia laboral no interviene.
+            grade = valuation.AssignGrade(scale);
         }
 
         return Results.Ok(new ValuationResponse(
@@ -32,6 +34,8 @@ app.MapPost("/api/valuations", (ValuationRequest request) =>
             valuation.DetailedMinimumScore,
             valuation.MeetsDetailedMinimumScore,
             valuation.CreditByLaborExperience,
+            valuation.Acreditacion,
+            valuation.MeetsDetailedMinimumScore,
             grade));
     }
     catch (BPlaboralDomainException ex)
@@ -82,7 +86,9 @@ app.MapGet("/api/salary-bands", (
     }
 });
 
-app.MapPost("/api/percentiles/segments", (PercentileRequest request) =>
+// Segmentación por porcentaje del MÁXIMO OBSERVADO. No es un cálculo de percentiles estadísticos:
+// el nombre del endpoint lo dice de forma explícita para no inducir a error.
+app.MapPost("/api/annual-packages/relative-segments", (AnnualPackageSegmentsRequest request) =>
 {
     if (request.AnnualPackages is null || request.AnnualPackages.Count == 0)
     {
@@ -93,15 +99,15 @@ app.MapPost("/api/percentiles/segments", (PercentileRequest request) =>
     {
         var distribution = new AnnualPackageDistribution(request.AnnualPackages);
 
-        var segments = new List<PercentileSegmentResponse>
+        var segments = new List<AnnualPackageSegmentResponse>
         {
-            new(1, "Paquete Anual por encima del percentil 75", distribution.CountIn(AnnualPackageSegment.From75ToMaximum)),
-            new(2, "Paquete Anual entre el percentil 50-75", distribution.CountIn(AnnualPackageSegment.From50To75)),
-            new(3, "Paquete Anual entre el percentil 25-50", distribution.CountIn(AnnualPackageSegment.From25To50)),
-            new(4, "Paquete Anual por debajo del percentil 25", distribution.CountIn(AnnualPackageSegment.Below25))
+            new(1, "Paquete anual desde el 75 % del máximo observado hasta el máximo (incluye el máximo)", distribution.CountIn(AnnualPackageSegment.From75ToMaximum)),
+            new(2, "Paquete anual desde el 50 % y por debajo del 75 % del máximo observado", distribution.CountIn(AnnualPackageSegment.From50To75)),
+            new(3, "Paquete anual desde el 25 % y por debajo del 50 % del máximo observado", distribution.CountIn(AnnualPackageSegment.From25To50)),
+            new(4, "Paquete anual por debajo del 25 % del máximo observado", distribution.CountIn(AnnualPackageSegment.Below25))
         };
 
-        return Results.Ok(new PercentileResponse(
+        return Results.Ok(new AnnualPackageSegmentsResponse(
             distribution.Maximum,
             distribution.Threshold25,
             distribution.Threshold50,

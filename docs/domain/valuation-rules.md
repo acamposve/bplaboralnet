@@ -31,8 +31,23 @@ En consecuencia, en la solución .NET el centinela `999` se modela como marca (`
 **no** como valor numérico de puntaje. Un `999` que llegue como puntaje de factor es un error de
 entrada y se rechaza con excepción de dominio explícita.
 
-> **Hipótesis a validar:** ¿la acreditación debe seguir siendo una marca booleana? ¿el puntaje de
-> educación digitado tiene tope propio distinto del rango del factor?
+### Regla confirmada por el dueño del producto
+
+El `999` es **exclusivamente** acreditación por experiencia laboral, y su efecto es acotado:
+
+| Aspecto | Comportamiento |
+| --- | --- |
+| Columna persistida | `acreditacion = 1` (y `0` cuando no aplica) |
+| Puntaje total | **Nunca** se suma. El total es idéntico con y sin acreditación |
+| Grado | **No** se modifica |
+| Banda salarial | **No** se modifica |
+
+En dominio se expone como `JobValuation.Acreditacion` (`int`, 1/0) y `JobValuation.CreditByLaborExperience`.
+El grado se resuelve con `TotalScore` sin consultar la marca, y las bandas son función únicamente del
+grado y de la configuración salarial, no de la valoración.
+
+> **Hipótesis pendiente (menor):** ¿el puntaje de educación digitado manualmente tiene un tope propio
+> distinto del rango del factor? Hoy se aplica el rango del factor.
 
 ## 3. Bandas salariales
 
@@ -44,7 +59,36 @@ entrada y se rechaza con excepción de dominio explícita.
 | 10 | Diferencia real frente a banda: `ROUND(real - banda, 2)`. | `matriz-resultados/class.crud.php:215-252` |
 | 11 | Sugerencia de `sueldomin`: `MIN(campo) - MIN(campo) * 0.20`. | `matriz-jerarquizacion/class.crud.php:551-552` |
 
-## 4. "Percentiles"
+## 3-bis. Umbrales mínimos obligatorios: 230 y 290
+
+**Regla confirmada por el dueño del producto.** Son umbrales **obligatorios**:
+
+| Familia | Mínimo | Efecto |
+| --- | --- | --- |
+| Administrativa | **230** | Bloquea el guardado por debajo del mínimo |
+| Planta / taller | **290** | Bloquea el guardado por debajo del mínimo |
+
+Cuando el cargo queda por debajo del mínimo correspondiente **permanece sin grado asignado**, aunque
+alguna banda de la escala cubra ese puntaje. El control es de borde inclusivo: `230` y `290` ya son
+válidos.
+
+En el original (`valoracion-adm.php:135-137`, `valoracion-taller.php:108-110`, y la validación de
+`valoracion-adm.js:858` / `valoracion-taller.js:755`) el control era una validación de interfaz. Aquí
+es una regla de dominio (`DetailedMinimumPolicy`) que:
+
+- expone `IsMet` / `EnsureMet` y lanza `MinimumScoreNotMetException` con familia, mínimo y puntaje real;
+- `JobValuation.EnsureSavable()` es la puerta que debe invocar todo camino de guardado;
+- `JobValuation.AssignGrade` y `DetailedMinimumPolicy.AssignGrade` devuelven `null` por debajo del mínimo.
+
+**Nota de alcanzabilidad (hecho verificado):** con los rangos de factores vigentes, la suma de los
+mínimos de cada factor es **234** en administrativa y **299** en planta/taller, ambas por encima de su
+umbral. Es decir, hoy ninguna valoración construida con factores válidos puede quedar por debajo del
+mínimo. El control se mantiene como **invariante defensiva** frente a cambios de catálogo, datos
+importados de otras fuentes o cargas parciales. La prueba
+`LowestReachableScore_IsNotBelowTheMandatoryMinimum` fija esa cota: si alguien relaja un rango y rompe
+el umbral, la suite falla de inmediato.
+
+## 4. Porcentajes relativos al máximo observado (antes llamados "percentiles")
 
 **Los "percentiles" del sistema no son cuantiles estadísticos.** El máximo se toma con
 `MAX(paqueteanual)` y los intervalos se cortan en el 75 %, 50 % y 25 % de **ese máximo**:
@@ -60,11 +104,28 @@ entrada y se rechaza con excepción de dominio explícita.
 Evidencia: `matriz-resultados/class.crud.php:2498-2535`; selector en
 `matriz-resultados/percentiles.php:193-223`.
 
-Se conserva el comportamiento actual como **referencia a validar**. Con un dato atípico, cuatro de
-cinco registros quedan "bajo el percentil 25", lo que sugiere que el nombre es engañoso.
+### Decisión confirmada por el dueño del producto
 
-> **Hipótesis a validar:** ¿se mantiene esta segmentación relativa al máximo o se migra a cuantiles
-> estadísticos reales?
+- **Se mantiene el cálculo** actual, relativo al máximo observado.
+- **Se corrige la nomenclatura** en dominio, API, interfaz y documentación para no confundirlo con
+  percentiles estadísticos reales.
+
+En consecuencia, el código y la API **no usan la palabra "percentil"**: hablan de segmentos y de
+porcentaje del máximo observado.
+
+| Antes | Ahora |
+| --- | --- |
+| `POST /api/percentiles/segments` | `POST /api/annual-packages/relative-segments` |
+| `PercentileRequest` / `PercentileResponse` / `PercentileSegmentResponse` | `AnnualPackageSegmentsRequest` / `AnnualPackageSegmentsResponse` / `AnnualPackageSegmentResponse` |
+| `InvalidPercentileInputException` | `InvalidAnnualPackageDistributionException` |
+| "Paquete Anual por encima del percentil 75" | "Paquete anual desde el 75 % del máximo observado hasta el máximo (incluye el máximo)" |
+
+La clase `AnnualPackageDistribution` expone `RelativePercentOfMaximum(valor)` para que la interfaz
+muestre «62,5 % del máximo observado» en lugar de un percentil inexistente.
+
+**Borde heredado que se conserva:** si el máximo observado es `0`, el umbral del 75 % también es `0`,
+de modo que todos los valores caen en el segmento 1. Se fija con prueba para que un cambio de criterio
+sea visible, no se "mejora" por suposición.
 
 ## 5. Paquete anual
 
@@ -95,5 +156,5 @@ explícita del dueño del producto.
 
 | # | Límite | Qué implica hoy | Qué lo cierra |
 | --- | --- | --- | --- |
-| C1 | **La API no tiene autenticación.** `BPlaboral.Api` expone `/api/valuations`, `/api/salary-bands`, `/api/percentiles/segments` y `/api/imports/preview` sin middleware de autenticación ni autorización: no hay `UseAuthentication`/`UseAuthorization` y ningún endpoint está protegido. | Cualquiera que alcance el puerto puede calcular valoraciones, bandas salariales y `sueldomin` a partir de los datos cargados. **No debe exponerse fuera de localhost ni publicarse en un entorno compartido**, y no se despliega detrás de un proxy público mientras esto siga así. Es un andamiaje para validar el dominio, no un servicio. | Un esquema de identidad decidido (token del emisor que corresponda, scopes por empresa) y el middleware que lo exige en cada endpoint; hasta entonces la única defensa es no publicarla. |
+| C1 | **La API no tiene autenticación.** `BPlaboral.Api` expone `/api/valuations`, `/api/salary-bands`, `/api/annual-packages/relative-segments` y `/api/imports/preview` sin middleware de autenticación ni autorización: no hay `UseAuthentication`/`UseAuthorization` y ningún endpoint está protegido. | Cualquiera que alcance el puerto puede calcular valoraciones, bandas salariales y `sueldomin` a partir de los datos cargados. **No debe exponerse fuera de localhost ni publicarse en un entorno compartido**, y no se despliega detrás de un proxy público mientras esto siga así. Es un andamiaje para validar el dominio, no un servicio. | Un esquema de identidad decidido (token del emisor que corresponda, scopes por empresa) y el middleware que lo exige en cada endpoint; hasta entonces la única defensa es no publicarla. |
 | C2 | **El parseo de importes es ambiguo** con un único punto y tres dígitos a la derecha: `"1.234"` se interpreta como el decimal **1,234** (mil doscientos treinta y cuatro milésimas), no como mil doscientos treinta y cuatro. En `BPlaboral.Application.ImportPayrollUseCase.TryParseAmount` solo se normaliza la coma cuando el texto **no** contiene punto, y el parseo se hace con `CultureInfo.InvariantCulture` y `AllowDecimalPoint`: el punto siempre es separador decimal y los separadores de miles nunca se aceptan (`"1.234,56"` se rechaza por completo). | Un origen que exporte miles con punto (formato es-VE/co) subestima el importe en un factor de 1000 sin producir ningún error: `1.234` entra como `1.234`. El informe de vista previa (`ConsoleReportWriter`, `ImportPayrollUseCase.DescribeDecision`) muestra la **decisión** por fila, no el **importe parseado**, así que el error no se ve antes de aplicar los cambios: se descubre en los datos ya escritos. | Una decisión de formato del dueño del producto (formato de entrada declarado por columna o por archivo, o rechazo de importes ambiguos) y, en paralelo, mostrar el importe normalizado en la vista previa para que la simulación sirva como control. Ambas cosas se implementan juntas: normalizar sin decidir el formato solo cambia el error de sitio. |

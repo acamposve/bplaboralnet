@@ -4,11 +4,14 @@ namespace BPlaboral.Domain;
 /// Segmento de la distribución de paquete anual tal como lo implementa el sistema original.
 /// </summary>
 /// <remarks>
-/// <b>IMPORTANTE:</b> el original llama "percentiles" a esta clasificación, pero no calcula cuantiles
-/// estadísticos: define cortes como porcentajes del <b>máximo observado</b>
+/// <b>NOMENCLATURA:</b> el original llama "percentiles" a esta clasificación, pero <b>no</b> calcula
+/// cuantiles estadísticos: define cortes como porcentajes del <b>máximo observado</b>
 /// (app/matriz-resultados/class.crud.php:2498-2535). Los valores 1, 2, 3, 4 y 99 son los códigos
 /// del selector de la pantalla (app/matriz-resultados/percentiles.php:193-223).
-/// Se preserva el comportamiento; la discrepancia queda como HIPÓTESIS A VALIDAR.
+/// <para>Decisión de negocio confirmada: se <b>mantiene el cálculo</b> relativo al máximo observado y
+/// se corrige la <b>nomenclatura</b> en dominio, API, interfaz y documentación para no confundirlo con
+/// percentiles estadísticos reales. Por eso ni el tipo ni el código de esta clase usan la palabra
+/// "percentil": hablan de segmentos y de porcentaje relativo al máximo.</para>
 /// </remarks>
 public enum AnnualPackageSegment
 {
@@ -55,7 +58,7 @@ public sealed class AnnualPackageDistribution
 
         if (_packages.Length == 0)
         {
-            throw new InvalidPercentileInputException(
+            throw new InvalidAnnualPackageDistributionException(
                 "La distribución requiere al menos un paquete anual para calcular el máximo de referencia.");
         }
 
@@ -63,7 +66,7 @@ public sealed class AnnualPackageDistribution
         {
             if (package < 0m)
             {
-                throw new InvalidPercentileInputException(
+                throw new InvalidAnnualPackageDistributionException(
                     $"El paquete anual no puede ser negativo ({package}).");
             }
         }
@@ -86,6 +89,25 @@ public sealed class AnnualPackageDistribution
     public decimal Threshold25 => PercentageOfMaximum(25m);
 
     /// <summary>
+    /// Posición de un paquete como porcentaje del máximo observado (62,5 significa «62,5 % del máximo
+    /// observado»). Es la magnitud que usa esta clasificación y la que debe mostrarse en la interfaz.
+    /// </summary>
+    /// <remarks>
+    /// No es un percentil estadístico: no representa la posición de un valor dentro de la
+    /// distribución ordenada. Si el máximo es 0, se devuelve 0 para no dividir por cero.
+    /// </remarks>
+    /// <exception cref="InvalidAnnualPackageDistributionException">El paquete anual es negativo.</exception>
+    public decimal RelativePercentOfMaximum(decimal annualPackage)
+    {
+        if (annualPackage < 0m)
+        {
+            throw new InvalidAnnualPackageDistributionException($"El paquete anual no puede ser negativo ({annualPackage}).");
+        }
+
+        return Maximum == 0m ? 0m : annualPackage * 100m / Maximum;
+    }
+
+    /// <summary>
     /// Segmento al que pertenece un valor, respetando los bordes del original.
     /// Devuelve <c>null</c> si el valor supera el máximo de la población.
     /// </summary>
@@ -93,7 +115,7 @@ public sealed class AnnualPackageDistribution
     {
         if (annualPackage < 0m)
         {
-            throw new InvalidPercentileInputException($"El paquete anual no puede ser negativo ({annualPackage}).");
+            throw new InvalidAnnualPackageDistributionException($"El paquete anual no puede ser negativo ({annualPackage}).");
         }
 
         if (annualPackage > Maximum)
