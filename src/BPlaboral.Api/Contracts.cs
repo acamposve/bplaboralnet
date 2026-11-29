@@ -15,6 +15,9 @@ public sealed record ValuationRequest(
 public sealed record GradeRangeRequest(string Grade, int Minimum, int Maximum);
 
 /// <summary>Resultado de la valoración.</summary>
+/// <param name="Acreditacion">Columna <c>acreditacion</c> del original: 1 si hay acreditación por experiencia laboral (999), 0 si no.</param>
+/// <param name="CanBeSaved">Indica si el cargo puede guardarse: exige alcanzar el mínimo obligatorio de la familia.</param>
+/// <param name="Grade">Grado asignado, o <c>null</c> si el puntaje no alcanza el mínimo obligatorio o ninguna banda lo cubre.</param>
 public sealed record ValuationResponse(
     string Family,
     int FactorCount,
@@ -22,21 +25,25 @@ public sealed record ValuationResponse(
     int DetailedMinimumScore,
     bool MeetsDetailedMinimumScore,
     bool CreditByLaborExperience,
+    int Acreditacion,
+    bool CanBeSaved,
     string? Grade);
 
-/// <summary>Segmento de paquete anual con su conteo.</summary>
-public sealed record PercentileSegmentResponse(int Option, string Label, int Count);
+/// <summary>Segmento de la distribución de paquetes anuales con su conteo.</summary>
+/// <param name="SegmentCode">Código del selector original: 1, 2, 3, 4 o 99.</param>
+/// <param name="Label">Descripción en porcentaje del máximo observado (no es un percentil estadístico).</param>
+public sealed record AnnualPackageSegmentResponse(int SegmentCode, string Label, int Count);
 
-/// <summary>Solicitud de segmentación de paquetes anuales.</summary>
-public sealed record PercentileRequest(List<decimal>? AnnualPackages);
+/// <summary>Solicitud de segmentación de paquetes anuales por porcentaje del máximo observado.</summary>
+public sealed record AnnualPackageSegmentsRequest(List<decimal>? AnnualPackages);
 
-/// <summary>Distribución resultante: máximo, umbrales relativos y conteo por segmento.</summary>
-public sealed record PercentileResponse(
+/// <summary>Distribución resultante: máximo observado, umbrales relativos y conteo por segmento.</summary>
+public sealed record AnnualPackageSegmentsResponse(
     decimal Maximum,
     decimal Threshold25,
     decimal Threshold50,
     decimal Threshold75,
-    IReadOnlyList<PercentileSegmentResponse> Segments);
+    IReadOnlyList<AnnualPackageSegmentResponse> Segments);
 
 /// <summary>Fila de nómina enviada a la previsualización de importación.</summary>
 public sealed record ImportRowRequest(

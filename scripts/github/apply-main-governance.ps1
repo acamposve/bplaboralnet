@@ -1,7 +1,7 @@
-﻿<#
+<#
 .SYNOPSIS
     Aplica (de forma idempotente) la gobernanza de la rama `main` en los repositorios
-    del ecosistema, usando exclusivamente la API REST de GitHub a travÃ©s de `gh`.
+    del ecosistema, usando exclusivamente la API REST de GitHub a través de `gh`.
 
 .DESCRIPTION
     Reglas aplicadas a `main`:
@@ -95,7 +95,7 @@ Write-Host "  id = $bypassActorId" -ForegroundColor DarkGray
 # ESTADO REAL, no el deseado: este ruleset NO declara `required_status_checks`. Consecuencia
 # concreta: `main` acepta un merge con el CI en rojo, y la unica puerta es el PR + la revision
 # del diff. No se declaran aqui para no bloquear el arranque del pipeline, y porque un required
-# check que nunca reporta deja el PR en "Expected â€” waiting for status to be reported" para
+# check que nunca reporta deja el PR en "Expected — waiting for status to be reported" para
 # siempre.
 #
 # COMO EXIGIRLOS CUANDO SE DECIDA (cambio deliberado, revisado en PR): anadir al array `rules`

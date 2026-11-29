@@ -3,11 +3,17 @@ using BPlaboral.Domain;
 namespace BPlaboral.Domain.Tests;
 
 /// <summary>
-/// El original llama "percentiles" a una segmentación relativa al máximo observado
-/// (app/matriz-resultados/class.crud.php:2498-2535). Estas pruebas fijan ese comportamiento,
-/// incluidos los bordes exactos, para que un cambio futuro de criterio sea visible.
+/// Clasificación de paquetes anuales por <b>porcentaje del máximo observado</b>
+/// (app/matriz-resultados/class.crud.php:2498-2535).
 /// </summary>
-public sealed class PercentileTests
+/// <remarks>
+/// El sistema original llamaba "percentiles" a esta segmentación, pero no calcula cuantiles
+/// estadísticos. Decisión de negocio confirmada: se mantiene el cálculo y se corrige la
+/// nomenclatura. Estas pruebas fijan el comportamiento y los bordes exactos para que cualquier
+/// cambio de criterio sea visible, y comprueban explícitamente que la referencia es el máximo
+/// observado y no la posición en la distribución ordenada.
+/// </remarks>
+public sealed class AnnualPackageDistributionTests
 {
     private static AnnualPackageDistribution Distribution(params decimal[] packages) => new(packages);
 
@@ -102,16 +108,44 @@ public sealed class PercentileTests
     }
 
     [Fact]
-    public void OutlierMaximum_ConcentratesMostOfThePopulationInLowestSegment()
+    public void ReferenceIsObservedMaximum_NotPositionInTheSortedDistribution()
     {
-        // Con cortes relativos al máximo, un solo paquete atípico desplaza a toda la población:
-        // 4 de 5 registros quedan "por debajo del percentil 25". Ese es el efecto que debe validarse
-        // con el dueño del producto frente a percentiles estadísticos reales.
+        // Distingue esta clasificación de un percentil estadístico real. Con 5 elementos, el valor
+        // central (100) ocupa la mediana de la muestra; sin embargo, como 100 es el 10 % del máximo
+        // observado (1000), cae en el segmento más bajo. Un percentil estadístico lo situaría en el 50.
         var distribution = Distribution(100m, 100m, 100m, 100m, 1000m);
 
         Assert.Equal(1000m, distribution.Maximum);
+        Assert.Equal(10m, distribution.RelativePercentOfMaximum(100m));
+        Assert.Equal(AnnualPackageSegment.Below25, distribution.SegmentOf(100m));
         Assert.Equal(4, distribution.CountIn(AnnualPackageSegment.Below25));
         Assert.Equal(1, distribution.CountIn(AnnualPackageSegment.From75ToMaximum));
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(250, 25)]
+    [InlineData(500, 50)]
+    [InlineData(750, 75)]
+    [InlineData(1000, 100)]
+    public void RelativePercentOfMaximum_IsPercentageOfTheObservedMaximum(decimal package, decimal expectedPercent)
+    {
+        var distribution = Distribution(1000m);
+
+        Assert.Equal(expectedPercent, distribution.RelativePercentOfMaximum(package));
+    }
+
+    [Fact]
+    public void RelativePercentOfMaximum_WithZeroMaximum_ReturnsZero()
+    {
+        var distribution = Distribution(0m);
+
+        Assert.Equal(0m, distribution.RelativePercentOfMaximum(0m));
+
+        // Borde heredado del original: si el máximo observado es 0, el umbral del 75 % también es 0,
+        // así que 0 >= 0 y el valor cae en el segmento más alto (código 1). No se "mejora" el
+        // comportamiento sin decisión del dueño; se fija aquí para que el cambio sea visible.
+        Assert.Equal(AnnualPackageSegment.From75ToMaximum, distribution.SegmentOf(0m));
     }
 
     [Fact]
@@ -126,12 +160,21 @@ public sealed class PercentileTests
     [Fact]
     public void EmptyPopulation_Throws()
     {
-        Assert.Throws<InvalidPercentileInputException>(() => new AnnualPackageDistribution([]));
+        Assert.Throws<InvalidAnnualPackageDistributionException>(() => new AnnualPackageDistribution([]));
     }
 
     [Fact]
     public void NegativePackage_Throws()
     {
-        Assert.Throws<InvalidPercentileInputException>(() => new AnnualPackageDistribution([-1m]));
+        Assert.Throws<InvalidAnnualPackageDistributionException>(() => new AnnualPackageDistribution([-1m]));
+    }
+
+    [Fact]
+    public void NegativePackageInRelativePercent_Throws()
+    {
+        var distribution = Distribution(1000m);
+
+        Assert.Throws<InvalidAnnualPackageDistributionException>(
+            () => distribution.RelativePercentOfMaximum(-1m));
     }
 }
