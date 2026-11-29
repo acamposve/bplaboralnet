@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>BPlaboral.Api</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BPlaboral.Application\BPlaboral.Application.csproj" />
+    <ProjectReference Include="..\BPlaboral.Domain\BPlaboral.Domain.csproj" />
+  </ItemGroup>
+
+</Project>
